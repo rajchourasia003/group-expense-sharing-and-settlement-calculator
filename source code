@@ -1,0 +1,301 @@
+
+import csv
+from pathlib import Path
+from collections import defaultdict
+
+# File locations
+DATA_DIR = Path(__file__).parent
+MEMBERS_FILE = DATA_DIR / "members.csv"
+EXPENSES_FILE = DATA_DIR / "expenses.csv"
+
+
+# Read data from CSV files
+def read_data(file_path):
+    if not file_path.exists():
+        return []
+
+    with open(file_path, "r", newline="", encoding="utf-8") as file:
+        return list(csv.DictReader(file))
+
+
+# Write data into CSV files
+def save_data(file_path, fields, data):
+    with open(file_path, "w", newline="", encoding="utf-8") as file:
+        writer = csv.DictWriter(file, fieldnames=fields)
+        writer.writeheader()
+        writer.writerows(data)
+
+
+# Add a new group member
+def add_member():
+    name = input("Enter member name: ").strip()
+
+    if not name:
+        print("Name cannot be empty.")
+        return
+
+    members = read_data(MEMBERS_FILE)
+
+    for member in members:
+        if member["name"].lower() == name.lower():
+            print("Member already exists.")
+            return
+
+    member_id = max(
+        [int(m["member_id"]) for m in members],
+        default=0
+    ) + 1
+
+    members.append({
+        "member_id": str(member_id),
+        "name": name
+    })
+
+    save_data(MEMBERS_FILE, ["member_id", "name"], members)
+    print("Member added successfully.")
+
+
+# Display all members
+def show_members():
+    members = read_data(MEMBERS_FILE)
+
+    print("\nGROUP MEMBERS")
+
+    if not members:
+        print("No members found.")
+        return
+
+    for member in members:
+        print(member["member_id"], "-", member["name"])
+
+
+# Record a new expense
+def add_expense():
+    members = read_data(MEMBERS_FILE)
+
+    if not members:
+        print("Please add members first.")
+        return
+
+    show_members()
+
+    description = input("\nExpense description: ")
+
+    try:
+        amount = float(input("Enter total amount: "))
+
+        if amount <= 0:
+            print("Amount must be greater than zero.")
+            return
+
+    except ValueError:
+        print("Please enter a valid amount.")
+        return
+
+    payer = input("Who paid? ").strip()
+
+    member_names = {
+        m["name"].lower(): m["name"] for m in members
+    }
+
+    if payer.lower() not in member_names:
+        print("Invalid payer.")
+        return
+
+    payer = member_names[payer.lower()]
+
+    shared_input = input(
+        "Enter names sharing the expense (comma separated): "
+    )
+
+    selected = []
+
+    for name in shared_input.split(","):
+        name = name.strip()
+
+        if name.lower() not in member_names:
+            print("Unknown member:", name)
+            return
+
+        actual_name = member_names[name.lower()]
+
+        if actual_name not in selected:
+            selected.append(actual_name)
+
+    if not selected:
+        print("At least one participant is required.")
+        return
+
+    expenses = read_data(EXPENSES_FILE)
+
+    expense_id = max(
+        [int(e["expense_id"]) for e in expenses],
+        default=0
+    ) + 1
+
+    expenses.append({
+        "expense_id": str(expense_id),
+        "description": description,
+        "amount": f"{amount:.2f}",
+        "paid_by": payer,
+        "shared_with": "|".join(selected)
+    })
+
+    save_data(
+        EXPENSES_FILE,
+        ["expense_id", "description", "amount",
+         "paid_by", "shared_with"],
+        expenses
+    )
+
+    print("Expense recorded successfully.")
+
+
+# Calculate individual balances
+def calculate_balances():
+    members = read_data(MEMBERS_FILE)
+    expenses = read_data(EXPENSES_FILE)
+
+    balances = defaultdict(float)
+
+    for member in members:
+        balances[member["name"]] = 0.0
+
+    for expense in expenses:
+
+        amount = float(expense["amount"])
+        payer = expense["paid_by"]
+
+        people = expense["shared_with"].split("|")
+
+        share = amount / len(people)
+
+        # Add full payment to payer
+        balances[payer] += amount
+
+        # Deduct each person's share
+        for person in people:
+            balances[person] -= share
+
+    return {
+        name: round(balance, 2)
+        for name, balance in balances.items()
+    }
+
+
+# Calculate minimum suggested settlements
+def calculate_settlements():
+    balances = calculate_balances()
+
+    creditors = []
+    debtors = []
+
+    for name, balance in balances.items():
+
+        if balance > 0.009:
+            creditors.append([name, balance])
+
+        elif balance < -0.009:
+            debtors.append([name, -balance])
+
+    creditors.sort(key=lambda x: x[1], reverse=True)
+    debtors.sort(key=lambda x: x[1], reverse=True)
+
+    settlements = []
+
+    i = 0
+    j = 0
+
+    while i < len(debtors) and j < len(creditors):
+
+        amount = min(debtors[i][1], creditors[j][1])
+
+        settlements.append((
+            debtors[i][0],
+            creditors[j][0],
+            round(amount, 2)
+        ))
+
+        debtors[i][1] = round(debtors[i][1] - amount, 2)
+        creditors[j][1] = round(creditors[j][1] - amount, 2)
+
+        if debtors[i][1] <= 0.009:
+            i += 1
+
+        if creditors[j][1] <= 0.009:
+            j += 1
+
+    return settlements
+
+
+# Display balances and settlements
+def show_summary():
+
+    balances = calculate_balances()
+
+    print("\n===== INDIVIDUAL BALANCES =====")
+
+    for name, balance in balances.items():
+
+        if balance > 0:
+            print(name, "should receive Rs.", round(balance, 2))
+
+        elif balance < 0:
+            print(name, "owes Rs.", round(-balance, 2))
+
+        else:
+            print(name, "is settled.")
+
+    print("\n===== SETTLEMENT DETAILS =====")
+
+    settlements = calculate_settlements()
+
+    if not settlements:
+        print("All expenses are settled.")
+
+    else:
+        for debtor, creditor, amount in settlements:
+            print(
+                debtor, "pays", creditor,
+                "Rs.", f"{amount:.2f}"
+            )
+
+
+# Main menu
+def main():
+
+    while True:
+
+        print("\n================================")
+        print(" GROUP EXPENSE SHARING SYSTEM")
+        print("================================")
+        print("1. Add Group Member")
+        print("2. View Group Members")
+        print("3. Add Expense")
+        print("4. View Balances and Settlements")
+        print("5. Exit")
+
+        choice = input("Enter your choice: ")
+
+        if choice == "1":
+            add_member()
+
+        elif choice == "2":
+            show_members()
+
+        elif choice == "3":
+            add_expense()
+
+        elif choice == "4":
+            show_summary()
+
+        elif choice == "5":
+            print("Thank you for using GESC!")
+            break
+
+        else:
+            print("Invalid choice. Please try again.")
+
+
+if __name__ == "__main__":
+    main()
